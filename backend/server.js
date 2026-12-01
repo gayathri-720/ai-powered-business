@@ -1,28 +1,52 @@
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+
 import aiRoutes from "./routes/aiRoutes.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
+// Get the current backend directory
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Locate frontend production build folder
+const frontendPath = path.resolve(__dirname, "../dist");
+
+// Allowed origins for local development
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
   "http://localhost:5175"
 ];
 
+// Security middleware
 app.use(helmet());
 
-app.use(cors({
-  origin: allowedOrigins
-}));
+// CORS configuration
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
+      }
+    }
+  })
+);
 
+// Parse JSON requests
 app.use(express.json({ limit: "1mb" }));
 
+// AI API rate limiter
 const aiLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 20,
@@ -33,7 +57,8 @@ const aiLimiter = rateLimit({
   }
 });
 
-app.get("/api/health", (_req, res) => {
+// Backend health check
+app.get("/api/health", (req, res) => {
   res.json({
     status: "ok",
     service: "AI-Powered Business API",
@@ -41,9 +66,25 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// AI routes
 app.use("/api/ai", aiLimiter, aiRoutes);
 
-app.use((error, _req, res, _next) => {
+// Serve React frontend
+app.use(express.static(frontendPath));
+
+// Handle React frontend routes
+app.get("*", (req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    return res.status(404).json({
+      error: "API endpoint not found"
+    });
+  }
+
+  res.sendFile(path.join(frontendPath, "index.html"));
+});
+
+// Error handler
+app.use((error, req, res, next) => {
   console.error("API error:", error.message);
 
   if (error.status) {
@@ -56,7 +97,7 @@ app.use((error, _req, res, _next) => {
 
   if (/API key|permission|unauthorized|forbidden/i.test(message)) {
     return res.status(401).json({
-      error: "Gemini authentication failed. Check your API key in backend/.env."
+      error: "Gemini authentication failed. Check your API key."
     });
   }
 
@@ -77,10 +118,13 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`AI-Powered Business API running at http://localhost:${PORT}`);
+// Start server
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`AI-Powered Business running on port ${PORT}`);
+  console.log(`Frontend directory: ${frontendPath}`);
 
   if (!process.env.GEMINI_API_KEY) {
     console.warn("GEMINI_API_KEY is not configured.");
   }
 });
+
